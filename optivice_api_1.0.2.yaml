@@ -14,7 +14,7 @@ info:
       Use only for: `/openid-connect/token`
 
     - 🌐 **Main API Server 1.0.2**  
-      Use for all other endpoints (`/masterData/update`, `/energy/data`, `/forecast`, `/kpi`, `/smartmeter-data`, `/smartmeter-activations`, `/realtime-data`)
+      Use for all other endpoints (`/masterData/update`, `/energy/data`, `/forecast`, `/kpi`, `/smartmeter-data`, `/smartmeter-activations`, `/realtime-data`, `/register-metering-point`, `/metering-point-status`)
 
     Mapping for OBIS codes -> https://energiegemeinschaften.gv.at/obis-code-anpassung-zum-08-04-2024/
 
@@ -31,6 +31,7 @@ info:
         - "Smart Meter Generation"
         - "Smart Meter Consumption"
         - "Added Realtime Data Endpoint (smartmeter dongle data)"
+        - "Added Metering Point Status Endpoint (registration/deregistration processes)"
     - version: "1.0.1"
       changes:
         - "Added KPI Endpoint"
@@ -77,6 +78,8 @@ components:
             smartmeter_data: For retrieving smartmeter timeseries data for consumption and generation
             smartmeter_activations: For retrieving smartmeter activation history for a community
             realtime_data: For retrieving realtime data measured by smartmeter dongles
+            register_metering_point: For adding a metering point (with owner and object) to a community
+            metering_point_status: For retrieving the registration/deregistration process status of metering points in a community
 
   schemas:
     EnergyData:
@@ -584,6 +587,75 @@ components:
           description: Energy community share as a decimal string
           example: "0.0000"
 
+    MeteringPointStatusResponse:
+      type: object
+      description: Registration/deregistration process history for the metering points of an energy community
+      properties:
+        ECID:
+          type: string
+          description: Technical identification for the energy community
+          example: "AT000000RC1234560000000000000000"
+        MPListData:
+          type: array
+          description: List of metering points with their process history
+          items:
+            $ref: "#/components/schemas/MPStatusEntry"
+
+    MPStatusEntry:
+      type: object
+      description: A single metering point with all its relevant processes
+      properties:
+        MeteringPoint:
+          type: string
+          description: Metering point identifier (AT00... 33 characters)
+          example: "AT0010000000000000000000000000000"
+        IsActive:
+          type: boolean
+          description: Whether the metering point is currently active in the community.
+          example: true
+        Processes:
+          type: array
+          description: Processes of this metering point, newest first. Empty if no relevant process exists.
+          items:
+            $ref: "#/components/schemas/MPProcessEntry"
+
+    MPProcessEntry:
+      type: object
+      description: A single process message for a metering point
+      properties:
+        ProcessId:
+          type: integer
+          description: "Process identifier (3, 8, 9 or 10)"
+          example: 3
+        ProcessName:
+          type: string
+          description: Description of the process
+          example: "Zählpunkt in EG registrieren"
+        DateCreated:
+          type: string
+          format: date-time
+          description: Datetime when the process message was created (UTC, second precision)
+          example: "2026-09-04T09:09:41+00:00"
+        Status:
+          type: array
+          description: Response codes of the process message with their descriptions. Empty if no response code is present.
+          items:
+            $ref: "#/components/schemas/MPResponseCode"
+
+    MPResponseCode:
+      type: object
+      description: A single response code with its description
+      properties:
+        ResponseCode:
+          type: integer
+          description: EDA response code
+          example: 175
+        Description:
+          type: string
+          nullable: true
+          description: Description of the response code (null if unknown)
+          example: "Zustimmung erteilt"
+
     RealtimeSeries:
       type: object
       properties:
@@ -887,7 +959,7 @@ paths:
       summary: Retrieve forecast data
       description: |
         Returns forecast data based on query parameters. Either meteringPoint or ecid must be provided.
-        
+
         - When requesting by **meteringPoint**: Returns forecast data for a specific metering point
         - When requesting by **ecid**: Returns both generation and consumption forecast data for the entire energy community
       parameters:
@@ -1077,6 +1149,214 @@ paths:
           description: Bad Request (Invalid Parameters)
         "404":
           description: Not Found (Community not found or no permission)
+        "500":
+          description: Internal Server Error
+
+  /register-metering-point:
+    servers:
+      - url: https://app.optivice.energy/api/1.0.2/
+    post:
+      tags:
+        - Community Activations
+      summary: Add a metering point to an energy community
+      description: |
+        Adds a metering point with its owner and object to an energy community and starts the EDA
+        registration with the grid operator. The request is processed synchronously. A 200 response means
+        the metering point was created and the EDA message was sent.
+
+        Only communities with an active EDA connection in OPTIVICE.energy can register metering points.
+        For other communities the request is rejected with 422 (`community does not support metering point registration`).
+
+        **Owner:** If the email address belongs to an existing member of the community, that member is
+        used and the data sent for the user is ignored. If the email address is registered but is not a
+        member of the community, the request is rejected. Otherwise a new member is created.
+
+        **Object:** An object of the owner with the same address and zip is reused, otherwise a new one is created.
+
+        **Metering point:** A metering point that already exists is rejected. The only exception is the
+        owner re-adding a metering point that was removed from this community earlier.
+
+        `dateFrom` is the requested start of the participation and must be at least tomorrow (Europe/Vienna).
+        Requests are not idempotent: repeating a request after a 500 response can send the EDA message again.
+      security:
+        - OAuth2:
+            - register_metering_point
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ecid, user, object, meteringPoint]
+              properties:
+                ecid:
+                  type: string
+                  example: "AT000000RC1234560000000000000000"
+                user:
+                  type: object
+                  required: [firstName, lastName, email]
+                  properties:
+                    firstName:
+                      type: string
+                    lastName:
+                      type: string
+                    email:
+                      type: string
+                      format: email
+                object:
+                  type: object
+                  required: [objectName, address, zip, city]
+                  properties:
+                    objectName:
+                      type: string
+                    address:
+                      type: string
+                      description: Street and house number
+                    zip:
+                      type: string
+                      example: "1010"
+                    city:
+                      type: string
+                meteringPoint:
+                  type: object
+                  required:
+                    [meteringPoint, energyDirection, partFactor, dateFrom]
+                  properties:
+                    meteringPoint:
+                      type: string
+                      example: "AT0010000000000000000000000000000"
+                    meteringPointName:
+                      type: string
+                    energyDirection:
+                      type: string
+                      enum: [GENERATION, CONSUMPTION]
+                    plantCategory:
+                      type: string
+                      enum: [PV, Water, Wind, Biomass, Hydro]
+                      description: Only used for generation
+                    partFactor:
+                      type: number
+                      minimum: 1
+                      maximum: 100
+                    dateFrom:
+                      type: string
+                      format: date
+                      example: "2026-12-01"
+      responses:
+        "200":
+          description: Metering point added and EDA registration sent
+          content:
+            application/json:
+              example:
+                status: OK
+        "400":
+          description: Bad Request (missing ecid or body)
+        "403":
+          description: Access denied (client not permitted to use this endpoint for the community)
+        "404":
+          description: Not Found (community not found)
+        "422":
+          description: Request rejected, do not retry without changing it (invalid data, community does not support metering point registration, email registered but not a member, metering point already exists)
+          content:
+            application/json:
+              example:
+                status: INVALID
+                message: metering point already exists
+        "500":
+          description: Internal Server Error (nothing was stored)
+
+  /metering-point-status:
+    servers:
+      - url: https://app.optivice.energy/api/1.0.2/
+    get:
+      tags:
+        - Community Activations
+      summary: Get the registration/deregistration process status of metering points in a community
+      description: |
+        Returns all metering points of an energy community with their registration and deregistration processes
+        (process IDs 3, 8, 9 and 10), newest first. Each process contains its response codes with descriptions.
+        A metering point is included if it is currently active in the community or has at least one relevant process;
+        `IsActive` indicates whether it is currently active. Active metering points without any relevant process
+        are included with an empty `Processes` list.
+
+        `meteringPoint` restricts the result to a single metering point. `dateFrom` and `dateTo` filter the
+        processes by their creation date; without them, all processes are returned.
+
+        `dateFrom` and `dateTo` accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` (both interpreted as Europe/Vienna time)
+        or ISO 8601 with timezone (e.g. `2025-01-01T00:00:00+01:00` or `2025-01-01T00:00:00Z`).
+        With a date only, `dateFrom` starts at 00:00:00 and `dateTo` ends at 23:59:59 (Vienna time).
+        All timestamps in the response are UTC.
+
+        Note that the response is built from data provided by grid operators and can therefore contain inconsistencies or outdated information.
+      parameters:
+        - name: ecid
+          in: query
+          required: true
+          description: "ECID of the energy community"
+          schema:
+            type: string
+            example: "AT000000RC1234560000000000000000"
+        - name: meteringPoint
+          in: query
+          required: false
+          description: "Metering point to restrict the result to. If omitted, all metering points of the community are returned."
+          schema:
+            type: string
+            example: "AT0010000000000000000000000000000"
+        - name: dateFrom
+          in: query
+          required: false
+          description: "Only return processes created at or after this point (YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or ISO 8601 with timezone). Without timezone, Europe/Vienna is assumed; date-only starts at 00:00:00."
+          schema:
+            type: string
+            example: "2026-01-01"
+        - name: dateTo
+          in: query
+          required: false
+          description: "Only return processes created at or before this point (YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or ISO 8601 with timezone). Without timezone, Europe/Vienna is assumed; date-only ends at 23:59:59."
+          schema:
+            type: string
+            example: "2026-06-30"
+      security:
+        - OAuth2:
+            - metering_point_status
+      responses:
+        "200":
+          description: Successfully retrieved the process status of the metering points
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeteringPointStatusResponse"
+              examples:
+                meteringPointStatus:
+                  summary: Community with one registered and one unprocessed metering point
+                  value:
+                    ECID: "AT000000RC1234560000000000000000"
+                    MPListData:
+                      - MeteringPoint: "AT0010000000000000000000000000001"
+                        IsActive: true
+                        Processes:
+                          - ProcessId: 3
+                            ProcessName: "Zählpunkt in EG registrieren"
+                            DateCreated: "2026-09-04T09:09:41+00:00"
+                            Status:
+                              - ResponseCode: 175
+                                Description: "Zustimmung erteilt"
+                          - ProcessId: 3
+                            ProcessName: "Zählpunkt in EG registrieren"
+                            DateCreated: "2026-09-01T13:04:27+00:00"
+                            Status:
+                              - ResponseCode: 9999
+                                Description: "Anfrage gesendet"
+                      - MeteringPoint: "AT0010000000000000000000000000002"
+                        IsActive: true
+                        Processes: []
+        "400":
+          description: Bad Request (Missing or invalid parameters)
+        "403":
+          description: Access denied (client not permitted to use this endpoint for the community)
+        "404":
+          description: Not Found (Community not found or no permission, or metering point not in community)
         "500":
           description: Internal Server Error
 
