@@ -1260,7 +1260,7 @@ paths:
         the metering point was created and the EDA message was sent.
 
         Only communities with an active EDA connection in OPTIVICE.energy can register metering points.
-        For other communities the request is rejected with 422 (`community does not support metering point registration`).
+        For other communities the request is rejected with 422 ('community does not support metering point registration').
 
         **Owner:** If the email address belongs to an existing member of the community, that member is
         used and the data sent for the user is ignored. If the email address is registered but is not a
