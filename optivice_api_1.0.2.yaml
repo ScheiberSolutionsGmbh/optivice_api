@@ -634,8 +634,14 @@ components:
         DateCreated:
           type: string
           format: date-time
-          description: Datetime when the process message was created (UTC, second precision)
+          description: Datetime when the process was started (UTC, second precision)
           example: "2026-09-04T09:09:41+00:00"
+        DateModified:
+          type: string
+          format: date-time
+          nullable: true
+          description: Datetime of the last change of the process, usually when the current status was received (UTC, second precision). Null if the process has not changed since it was started.
+          example: "2026-09-05T07:32:10+00:00"
         Status:
           type: array
           description: Response codes of the process message with their descriptions. Empty if no response code is present.
@@ -1167,7 +1173,8 @@ paths:
         are included with an empty `Processes` list.
 
         `meteringPoint` restricts the result to a single metering point. `dateFrom` and `dateTo` filter the
-        processes by their creation date; without them, all processes are returned.
+        processes by their last change (`DateModified`, or `DateCreated` if the process has not changed), so a
+        process started earlier is included if its status changed within the range. Without them, all processes are returned.
 
         `dateFrom` and `dateTo` accept `YYYY-MM-DD`, `YYYY-MM-DDTHH:MM:SS` (both interpreted as Europe/Vienna time)
         or ISO 8601 with timezone (e.g. `2025-01-01T00:00:00+01:00` or `2025-01-01T00:00:00Z`).
@@ -1193,14 +1200,14 @@ paths:
         - name: dateFrom
           in: query
           required: false
-          description: "Only return processes created at or after this point (YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or ISO 8601 with timezone). Without timezone, Europe/Vienna is assumed; date-only starts at 00:00:00."
+          description: "Only return processes last changed (DateModified, or DateCreated if unchanged) at or after this point (YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or ISO 8601 with timezone). Without timezone, Europe/Vienna is assumed; date-only starts at 00:00:00."
           schema:
             type: string
             example: "2026-01-01"
         - name: dateTo
           in: query
           required: false
-          description: "Only return processes created at or before this point (YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or ISO 8601 with timezone). Without timezone, Europe/Vienna is assumed; date-only ends at 23:59:59."
+          description: "Only return processes last changed (DateModified, or DateCreated if unchanged) at or before this point (YYYY-MM-DD, YYYY-MM-DDTHH:MM:SS, or ISO 8601 with timezone). Without timezone, Europe/Vienna is assumed; date-only ends at 23:59:59."
           schema:
             type: string
             example: "2026-06-30"
@@ -1226,12 +1233,14 @@ paths:
                           - ProcessId: 3
                             ProcessName: "Zählpunkt in EG registrieren"
                             DateCreated: "2026-09-04T09:09:41+00:00"
+                            DateModified: "2026-09-05T07:32:10+00:00"
                             Status:
                               - ResponseCode: 175
                                 Description: "Zustimmung erteilt"
                           - ProcessId: 3
                             ProcessName: "Zählpunkt in EG registrieren"
                             DateCreated: "2026-09-01T13:04:27+00:00"
+                            DateModified: null
                             Status:
                               - ResponseCode: 9999
                                 Description: "Anfrage gesendet"
@@ -1360,7 +1369,6 @@ paths:
         "500":
           description: Internal Server Error (nothing was stored)
 
-  
   /realtime-data:
     servers:
       - url: https://app.optivice.energy/api/1.0.2/
